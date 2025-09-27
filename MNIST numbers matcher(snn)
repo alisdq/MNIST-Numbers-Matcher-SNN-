@@ -1,0 +1,111 @@
+#Loading the dataset
+import tensorflow as tf
+from tensorflow.keras.datasets import mnist
+from tensorflow.keras.layers import Conv2D, MaxPooling2D, Flatten, Dense, Dropout, concatenate
+
+
+(x_train, y_train), (x_test, y_test) = mnist.load_data()
+
+
+#Preprocessing
+
+from tensorflow.keras.preprocessing.image import ImageDataGenerator
+import numpy as np
+import matplotlib.pyplot as plt
+
+x_train = x_train / 255.0
+x_test = x_test / 255.0
+
+x_train = np.expand_dims(x_train, -1)
+x_test = np.expand_dims(x_test, -1)
+
+
+datagen = ImageDataGenerator(
+                             width_shift_range=0.1,
+                             height_shift_range=0.1,
+                             shear_range=0.2,
+                             zoom_range=0.2,
+                             )
+datagen.fit(x_train)
+augmented_generator = datagen.flow(x_train, y_train, batch_size=32)
+
+
+x_augmented, y_augmented = [], []
+
+for i in range(len(x_train) // 32):  
+    x_batch, y_batch = next(augmented_generator)
+    x_augmented.extend(x_batch)
+    y_augmented.extend(y_batch)
+
+x_augmented = np.array(x_augmented) #(60000, 28, 28 , 1)
+y_augmented = np.array(y_augmented) #(60000, )
+
+
+#Pairing the dataset images
+
+import itertools
+
+def make_paired_dataset(X, y):
+  X_pairs, y_pairs = [], []
+
+  tuples = [(x1, y1) for x1, y1 in zip(X, y)]
+  
+  for t in itertools.product(tuples, tuples):
+    img_A, label_A = t[0]
+    img_B, label_B = t[1]
+
+    new_label = int(label_A == label_B)
+
+    X_pairs.append([img_A, img_B])
+    y_pairs.append(new_label)
+  
+  X_pairs = np.array(X_pairs)
+  y_pairs = np.array(y_pairs)
+
+  return X_pairs, y_pairs
+
+x_augmented, y_augmented = x_augmented[:300], y_augmented[:300]
+
+X_pairs, y_pairs = make_paired_dataset(x_augmented, y_augmented)
+
+#((90000, 2, 28, 28, 1), (90000,))
+
+x_test, y_test = x_test[:60], y_test[:60]
+
+X_test_pairs, y_test_pairs = make_paired_dataset(x_test, y_test)
+
+#((3600, 2, 28, 28, 1), (3600,))
+
+
+
+#Preparing the model
+
+from tensorflow.keras.layers import *
+from tensorflow.keras.models import Sequential, Model
+
+imga = Input(shape=(28,28, 1))
+imgb = Input(shape=(28,28, 1))
+
+
+def model():
+  themodel = Sequential(
+      [
+       Conv2D(32, (3,3), activation='relu', input_shape=(28,28,1)),
+       MaxPooling2D((2,2)),
+       Conv2D(64, (3,3), activation='relu'),
+       MaxPooling2D((2,2)),
+       Flatten(),
+       Dense(64, activation='relu'),
+      ]
+  )
+  imgaa = themodel(imga)
+  imgbb = themodel(imgb)
+  concat = concatenate([imgaa, imgbb])
+  out = Dense(1, activation='sigmoid')(concat)
+  siamese_model = Model(inputs=[imga, imgb], outputs=out)
+  siamese_model.compile(optimizer='adam', loss='binary_crossentropy', metrics=['accuracy'])
+  siamese_model.fit([X_pairs[:, 0, :, :, :], X_pairs[:, 1, :, :, :]], y_pairs, batch_size=32, epochs=10, validation_data=([X_test_pairs[:, 1, :, :, :], X_test_pairs[:, 1, :, :, :]], y_test_pairs))
+  return siamese_model
+
+model = model()
+model.summary()
